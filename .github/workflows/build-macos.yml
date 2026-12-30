@@ -1,0 +1,32 @@
+name: Build Leveler VST3
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64
+      - name: Build VST3
+        run: cmake --build build --config Release --target Leveler_VST3 --parallel 3
+      - name: Package plugin
+        run: |
+          mkdir -p package
+          ditto build/Leveler_artefacts/Release/VST3/Leveler.vst3 package/Leveler.vst3
+          cd package
+          zip -r ../Leveler-macOS-Intel-VST3.zip Leveler.vst3
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Leveler-macOS-Intel-VST3
+          path: Leveler-macOS-Intel-VST3.zip
+          if-no-files-found: error
+          retention-days: 14

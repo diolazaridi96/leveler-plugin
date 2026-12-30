@@ -32,8 +32,9 @@ void LevelerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     const int channels = juce::jmin(2, buffer.getNumChannels());
     auto* playHead = getPlayHead();
-    const bool playing = playHead != nullptr && playHead->getPosition().has_value()
-        && playHead->getPosition()->getIsPlaying();
+    const auto position = playHead != nullptr ? playHead->getPosition()
+                                              : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
+    const bool playing = position.hasValue() && position->getIsPlaying();
 
     int state = captureState.load(std::memory_order_acquire);
     if (state == 1)
@@ -109,8 +110,9 @@ float LevelerAudioProcessor::getWaveformPeak(int bin) const
 {
     const int total = capturedSamples.load(std::memory_order_acquire);
     if (total <= 0 || bin < 0 || bin >= 512) return 0.0f;
-    const int start = (static_cast<int64_t>(bin) * total) / 512;
-    const int end = juce::jmax(start + 1, (static_cast<int64_t>(bin + 1) * total) / 512);
+    const int start = static_cast<int>((static_cast<int64_t>(bin) * total) / 512);
+    const int end = juce::jmax(start + 1,
+        static_cast<int>((static_cast<int64_t>(bin + 1) * total) / 512));
     float peak = 0.0f;
     for (int i = start; i < juce::jmin(end, total); i += 8)
         for (int ch = 0; ch < 2; ++ch)

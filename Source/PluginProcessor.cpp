@@ -93,7 +93,7 @@ void LevelerAudioProcessor::armCapture()
     writePosition = 0;
     playbackPosition = 0;
     capturedSamples.store(0, std::memory_order_release);
-    for (auto& g : regionGains) g.store(0.0f, std::memory_order_relaxed);
+    for (auto& g : regionGains) g.store(0.0f, std::memory_order_release);
     captureState.store(1, std::memory_order_release);
 }
 
@@ -155,6 +155,11 @@ void LevelerAudioProcessor::setStateInformation(const void* data, int sizeInByte
     if (stream.readInt() != 1) return;
     for (auto& g : regionGains) g.store(stream.readFloat());
     // Captured audio is intentionally not embedded in the project state in this prototype.
+}
+
+juce::AudioProcessorEditor* LevelerAudioProcessor::createEditor()
+{
+    return new LevelerAudioProcessorEditor(*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

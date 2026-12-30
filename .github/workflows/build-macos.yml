@@ -17,10 +17,14 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64
       - name: Build VST3
         run: cmake --build build --config Release --target Leveler_VST3 --parallel 3
-      - name: Package plugin
+      - name: Prepare and sign VST3 bundle
         run: |
           mkdir -p package
           ditto build/Leveler_artefacts/Release/VST3/Leveler.vst3 package/Leveler.vst3
+          codesign --force --deep --sign - --timestamp=none package/Leveler.vst3
+          codesign --verify --deep --strict --verbose=2 package/Leveler.vst3
+      - name: Package plugin
+        run: |
           cd package
           zip -r ../Leveler-macOS-Intel-VST3.zip Leveler.vst3
       - name: Upload build artifact

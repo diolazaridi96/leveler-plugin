@@ -184,6 +184,17 @@ void LevelerAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawVerticalLine(x, mid - h, mid + h);
     }
 
+    const float playheadX = xFor(processor.getPlaybackProgress());
+    if (processor.hasCapture() && playheadX >= waveformArea.getX() && playheadX <= waveformArea.getRight())
+    {
+        g.setColour(juce::Colour(0xffff6b6b));
+        g.drawLine(playheadX, static_cast<float>(waveformArea.getY()),
+                   playheadX, static_cast<float>(waveformArea.getBottom()), 2.0f);
+        g.fillTriangle(playheadX - 5.0f, static_cast<float>(waveformArea.getY()),
+                       playheadX + 5.0f, static_cast<float>(waveformArea.getY()),
+                       playheadX, static_cast<float>(waveformArea.getY() + 8));
+    }
+
     if (selectionEnd > selectionStart)
     {
         const float left = juce::jmax(xFor(selectionStart), static_cast<float>(waveformArea.getX()));
@@ -209,6 +220,6 @@ void LevelerAudioProcessorEditor::timerCallback()
 
     statusLabel.setText(text, juce::dontSendNotification);
 
-    if (processor.isCapturing())
+    if (processor.hasCapture() || processor.isCapturing())
         repaint();
 }

@@ -170,8 +170,3 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new LevelerAudioProcessor();
 }
-
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
-{
-    return new LevelerAudioProcessor();
-}

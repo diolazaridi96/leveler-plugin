@@ -4,7 +4,7 @@
 class LevelerAudioProcessor : public juce::AudioProcessor
 {
 public:
-    static constexpr int regionCount = 256;
+    static constexpr int regionCount = 8192;
     LevelerAudioProcessor();
     ~LevelerAudioProcessor() override = default;
 
@@ -34,7 +34,7 @@ public:
     bool hasCapture() const { return captureState.load() == 2; }
     int getCapturedSamples() const { return capturedSamples.load(); }
     double getCaptureSampleRate() const { return currentSampleRate; }
-    float getWaveformPeak(int bin) const;
+    float getPeak(int startSample, int endSample) const;
     float getRegionGain(int region) const;
     void setRegionGainRange(int first, int last, float gainDb);
     float getPlaybackProgress() const;
@@ -49,6 +49,7 @@ private:
     int writePosition = 0;
     int playbackPosition = 0;
     bool wasPlaying = false;
+    juce::SmoothedValue<float> smoothedGain { 1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LevelerAudioProcessor)
 };

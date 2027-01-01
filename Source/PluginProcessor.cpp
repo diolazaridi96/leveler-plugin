@@ -20,6 +20,8 @@ void LevelerAudioProcessor::prepareToPlay(double sampleRate, int)
     writePosition = 0;
     playbackPosition = 0;
     wasPlaying = false;
+    captureStartTimeValid = false;
+    hostPlaybackProgress.store(0.0f, std::memory_order_relaxed);
 }
 
 bool LevelerAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -38,6 +40,24 @@ void LevelerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     const auto position = playHead != nullptr ? playHead->getPosition()
                                               : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
     const bool playing = position.hasValue() && position->getIsPlaying();
+    const auto hostTime = position.hasValue() ? position->getTimeInSeconds()
+                                               : juce::Optional<double>{};
+
+    if (captureState.load(std::memory_order_acquire) == 1 && playing && hostTime.hasValue()
+        && !captureStartTimeValid)
+    {
+        captureStartTimeSeconds = *hostTime;
+        captureStartTimeValid = true;
+    }
+
+    if (captureStartTimeValid && hostTime.hasValue())
+    {
+        const double elapsed = *hostTime - captureStartTimeSeconds;
+        const double duration = capturedSamples.load(std::memory_order_relaxed) / currentSampleRate;
+        if (duration > 0.0)
+            hostPlaybackProgress.store(static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / duration)),
+                                       std::memory_order_relaxed);
+    }
 
     int state = captureState.load(std::memory_order_acquire);
     if (state == 1)
@@ -97,6 +117,8 @@ void LevelerAudioProcessor::armCapture()
 {
     writePosition = 0;
     playbackPosition = 0;
+    captureStartTimeValid = false;
+    hostPlaybackProgress.store(0.0f, std::memory_order_relaxed);
     capturedSamples.store(0, std::memory_order_release);
     for (auto& g : regionGains) g.store(0.0f, std::memory_order_release);
     captureState.store(1, std::memory_order_release);
@@ -143,7 +165,7 @@ void LevelerAudioProcessor::setRegionGainRange(int first, int last, float gainDb
 float LevelerAudioProcessor::getPlaybackProgress() const
 {
     const int total = capturedSamples.load(std::memory_order_relaxed);
-    return total > 0 ? juce::jlimit(0.0f, 1.0f, static_cast<float>(playbackPosition) / total) : 0.0f;
+    return total > 0 ? hostPlaybackProgress.load(std::memory_order_relaxed) : 0.0f;
 }
 
 void LevelerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)

@@ -3,7 +3,8 @@
 LevelerAudioProcessorEditor::LevelerAudioProcessorEditor(LevelerAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
-    for (auto* b : { &captureButton, &clearButton, &zoomOutButton, &zoomInButton, &showAllButton })
+    for (auto* b : { &captureButton, &clearButton, &zoomOutButton, &zoomInButton, &showAllButton,
+                      &verticalZoomOutButton, &verticalZoomInButton, &verticalZoomResetButton })
         addAndMakeVisible(b);
 
     captureButton.onClick = [this] { resetSelection(); processor.armCapture(); };
@@ -11,6 +12,9 @@ LevelerAudioProcessorEditor::LevelerAudioProcessorEditor(LevelerAudioProcessor& 
     zoomInButton.onClick = [this] { zoom(0.5, viewStart + viewLength * 0.5); };
     zoomOutButton.onClick = [this] { zoom(2.0, viewStart + viewLength * 0.5); };
     showAllButton.onClick = [this] { setView(0.0, 1.0); };
+    verticalZoomOutButton.onClick = [this] { verticalZoom = juce::jmax(1.0f, verticalZoom * 0.5f); repaint(); };
+    verticalZoomInButton.onClick = [this] { verticalZoom = juce::jmin(32.0f, verticalZoom * 2.0f); repaint(); };
+    verticalZoomResetButton.onClick = [this] { verticalZoom = 1.0f; repaint(); };
 
     gainFader.setSliderStyle(juce::Slider::LinearVertical);
     gainFader.setRange(-24.0, 12.0, 0.1);
@@ -55,6 +59,9 @@ void LevelerAudioProcessorEditor::resized()
     zoomOutButton.setBounds(getWidth() - 172, 16, 40, 32);
     zoomInButton.setBounds(getWidth() - 126, 16, 40, 32);
     showAllButton.setBounds(getWidth() - 80, 16, 56, 32);
+    verticalZoomOutButton.setBounds(getWidth() - 330, 16, 42, 32);
+    verticalZoomInButton.setBounds(getWidth() - 282, 16, 42, 32);
+    verticalZoomResetButton.setBounds(getWidth() - 234, 16, 48, 32);
     statusLabel.setBounds(20, 54, getWidth() - 40, 24);
 
     auto area = getLocalBounds().reduced(24).withTrimmedTop(64);
@@ -170,7 +177,7 @@ void LevelerAudioProcessorEditor::paint(juce::Graphics& g)
         const int start = static_cast<int>(from * total);
         const float peak = processor.getPeak(start, juce::jmax(start + 1, static_cast<int>(to * total)));
         // Draw the waveform as it will sound, with the gain applied.
-        const float h = juce::jlimit(1.0f, half, peak * juce::Decibels::decibelsToGain(db) * half);
+        const float h = juce::jlimit(1.0f, half, peak * juce::Decibels::decibelsToGain(db) * half * verticalZoom);
 
         g.setColour(db > 0.01f ? juce::Colour(0xffe0b354)
                     : db < -0.01f ? juce::Colour(0xff6aa8e0) : juce::Colour(0xff73c7a0));
@@ -198,7 +205,7 @@ void LevelerAudioProcessorEditor::timerCallback()
         text = "Recording pass... stop playback to finish capture.";
     else if (processor.hasCapture())
         text = "Captured " + juce::String(processor.getCapturedSamples() / processor.getCaptureSampleRate(), 1)
-             + " s  |  Drag to select, move the fader. Mouse wheel = zoom.";
+             + " s  |  Drag to select, move the fader. H-wheel = horizontal zoom; V+/- = vertical zoom (" + juce::String(verticalZoom, 0) + "x).";
 
     statusLabel.setText(text, juce::dontSendNotification);
 

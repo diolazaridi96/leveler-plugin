@@ -49,6 +49,9 @@ private:
     int writePosition = 0;
     int playbackPosition = 0;
     bool wasPlaying = false;
+    bool captureStartTimeValid = false;
+    double captureStartTimeSeconds = 0.0;
+    std::atomic<float> hostPlaybackProgress { 0.0f };
     juce::SmoothedValue<float> smoothedGain { 1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LevelerAudioProcessor)

@@ -3,30 +3,147 @@
 LevelerAudioProcessorEditor::LevelerAudioProcessorEditor(LevelerAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
-    setSize(720, 330);
-    captureButton.onClick = [this] { processor.armCapture(); };
-    clearButton.onClick = [this] { processor.clearCapture(); };
-    addAndMakeVisible(captureButton);
-    addAndMakeVisible(clearButton);
-    statusLabel.setJustificationType(juce::Justification::centredLeft);
+    for (auto* b : { &captureButton, &clearButton, &zoomOutButton, &zoomInButton, &showAllButton })
+        addAndMakeVisible(b);
+
+    captureButton.onClick = [this] { resetSelection(); processor.armCapture(); };
+    clearButton.onClick = [this] { resetSelection(); processor.clearCapture(); };
+    zoomInButton.onClick = [this] { zoom(0.5, viewStart + viewLength * 0.5); };
+    zoomOutButton.onClick = [this] { zoom(2.0, viewStart + viewLength * 0.5); };
+    showAllButton.onClick = [this] { setView(0.0, 1.0); };
+
+    gainFader.setSliderStyle(juce::Slider::LinearVertical);
+    gainFader.setRange(-24.0, 12.0, 0.1);
+    gainFader.setValue(0.0, juce::dontSendNotification);
+    gainFader.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 20);
+    gainFader.setTextValueSuffix(" dB");
+    gainFader.setDoubleClickReturnValue(true, 0.0);
+    gainFader.setEnabled(false);
+    gainFader.onValueChange = [this]
+    {
+        if (selectionEnd <= selectionStart) return;
+        const int count = LevelerAudioProcessor::regionCount;
+        const int first = static_cast<int>(selectionStart * count);
+        const int last = juce::jmax(first, static_cast<int>(std::ceil(selectionEnd * count)) - 1);
+        processor.setRegionGainRange(first, last, static_cast<float>(gainFader.getValue()));
+        repaint();
+    };
+    addAndMakeVisible(gainFader);
+
+    scrollBar.setRangeLimits(0.0, 1.0);
+    scrollBar.setAutoHide(false);
+    scrollBar.addListener(this);
+    addAndMakeVisible(scrollBar);
+
     statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc8cbd0));
     addAndMakeVisible(statusLabel);
+
+    setSize(800, 400);
+    setView(0.0, 1.0);
     startTimerHz(20);
+}
+
+LevelerAudioProcessorEditor::~LevelerAudioProcessorEditor()
+{
+    scrollBar.removeListener(this);
 }
 
 void LevelerAudioProcessorEditor::resized()
 {
-    captureButton.setBounds(24, 20, 150, 34);
-    clearButton.setBounds(184, 20, 82, 34);
-    statusLabel.setBounds(285, 20, 410, 34);
-    waveformArea = getLocalBounds().reduced(24).withTrimmedTop(76);
+    captureButton.setBounds(24, 16, 140, 32);
+    clearButton.setBounds(172, 16, 76, 32);
+    zoomOutButton.setBounds(getWidth() - 172, 16, 40, 32);
+    zoomInButton.setBounds(getWidth() - 126, 16, 40, 32);
+    showAllButton.setBounds(getWidth() - 80, 16, 56, 32);
+    statusLabel.setBounds(20, 54, getWidth() - 40, 24);
+
+    auto area = getLocalBounds().reduced(24).withTrimmedTop(64);
+    gainFader.setBounds(area.removeFromRight(76));
+    area.removeFromRight(12);
+    scrollBar.setBounds(area.removeFromBottom(16));
+    area.removeFromBottom(6);
+    waveformArea = area;
+}
+
+double LevelerAudioProcessorEditor::positionAt(int x) const
+{
+    const double proportion = (x - waveformArea.getX()) / static_cast<double>(juce::jmax(1, waveformArea.getWidth()));
+    return juce::jlimit(0.0, 1.0, viewStart + juce::jlimit(0.0, 1.0, proportion) * viewLength);
+}
+
+float LevelerAudioProcessorEditor::xFor(double position) const
+{
+    return static_cast<float>(waveformArea.getX() + (position - viewStart) / viewLength * waveformArea.getWidth());
+}
+
+void LevelerAudioProcessorEditor::setView(double start, double length)
+{
+    viewLength = juce::jlimit(0.005, 1.0, length);
+    viewStart = juce::jlimit(0.0, 1.0 - viewLength, start);
+    scrollBar.setCurrentRange(viewStart, viewLength, juce::dontSendNotification);
+    repaint();
+}
+
+void LevelerAudioProcessorEditor::zoom(double factor, double anchor)
+{
+    const double newLength = juce::jlimit(0.005, 1.0, viewLength * factor);
+    const double relative = (anchor - viewStart) / viewLength;
+    setView(anchor - relative * newLength, newLength);
+}
+
+void LevelerAudioProcessorEditor::resetSelection()
+{
+    selectionStart = selectionEnd = 0.0;
+    gainFader.setValue(0.0, juce::dontSendNotification);
+    gainFader.setEnabled(false);
+    setView(0.0, 1.0);
+}
+
+void LevelerAudioProcessorEditor::scrollBarMoved(juce::ScrollBar*, double newStart)
+{
+    setView(newStart, viewLength);
+}
+
+void LevelerAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (!waveformArea.contains(e.getPosition())) return;
+
+    if (std::abs(wheel.deltaX) > std::abs(wheel.deltaY))
+        setView(viewStart - wheel.deltaX * viewLength, viewLength);
+    else
+        zoom(std::pow(2.0, -wheel.deltaY * 2.0), positionAt(e.x));
+}
+
+void LevelerAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
+{
+    anchorPosition = -1.0;
+    if (!waveformArea.contains(e.getPosition()) || !processor.hasCapture()) return;
+
+    anchorPosition = selectionStart = selectionEnd = positionAt(e.x);
+    gainFader.setEnabled(false);
+    repaint();
+}
+
+void LevelerAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
+{
+    if (anchorPosition < 0.0 || !processor.hasCapture()) return;
+
+    const double position = positionAt(e.x);
+    selectionStart = juce::jmin(anchorPosition, position);
+    selectionEnd = juce::jmax(anchorPosition, position);
+
+    const int region = juce::jlimit(0, LevelerAudioProcessor::regionCount - 1,
+        static_cast<int>(selectionStart * LevelerAudioProcessor::regionCount));
+    gainFader.setValue(processor.getRegionGain(region), juce::dontSendNotification);
+    gainFader.setEnabled(selectionEnd > selectionStart);
+    repaint();
 }
 
 void LevelerAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff17191d));
     g.setColour(juce::Colour(0xff252a31));
-    g.fillRoundedRectangle(waveformArea.toFloat(), 8.0f);
+    g.fillRect(waveformArea);
 
     if (!processor.hasCapture())
     {
@@ -37,74 +154,54 @@ void LevelerAudioProcessorEditor::paint(juce::Graphics& g)
         return;
     }
 
-    const auto area = waveformArea.reduced(8);
-    const float mid = area.getCentreY();
-    g.setColour(juce::Colour(0xff424a54));
-    g.drawHorizontalLine(static_cast<int>(mid), static_cast<float>(area.getX()), static_cast<float>(area.getRight()));
+    const int total = processor.getCapturedSamples();
+    const float mid = static_cast<float>(waveformArea.getCentreY());
+    const float half = waveformArea.getHeight() * 0.46f;
 
-    const int selectedCount = LevelerAudioProcessor::regionCount;
-    for (int r = 0; r < selectedCount; ++r)
+    for (int px = 0; px < waveformArea.getWidth(); ++px)
     {
-        const float db = processor.getRegionGain(r);
-        if (std::abs(db) > 0.01f)
+        const int x = waveformArea.getX() + px;
+        const double from = viewStart + viewLength * px / waveformArea.getWidth();
+        const double to = viewStart + viewLength * (px + 1) / waveformArea.getWidth();
+        const int region = juce::jlimit(0, LevelerAudioProcessor::regionCount - 1,
+            static_cast<int>(from * LevelerAudioProcessor::regionCount));
+        const float db = processor.getRegionGain(region);
+
+        const int start = static_cast<int>(from * total);
+        const float peak = processor.getPeak(start, juce::jmax(start + 1, static_cast<int>(to * total)));
+        // Draw the waveform as it will sound, with the gain applied.
+        const float h = juce::jlimit(1.0f, half, peak * juce::Decibels::decibelsToGain(db) * half);
+
+        g.setColour(db > 0.01f ? juce::Colour(0xffe0b354)
+                    : db < -0.01f ? juce::Colour(0xff6aa8e0) : juce::Colour(0xff73c7a0));
+        g.drawVerticalLine(x, mid - h, mid + h);
+    }
+
+    if (selectionEnd > selectionStart)
+    {
+        const float left = juce::jmax(xFor(selectionStart), static_cast<float>(waveformArea.getX()));
+        const float right = juce::jmin(xFor(selectionEnd), static_cast<float>(waveformArea.getRight()));
+        if (right > left)
         {
-            const float x1 = area.getX() + area.getWidth() * (static_cast<float>(r) / selectedCount);
-            const float x2 = area.getX() + area.getWidth() * (static_cast<float>(r + 1) / selectedCount);
-            g.setColour(db > 0 ? juce::Colour(0x554d9b75) : juce::Colour(0x55b97854));
-            g.fillRect(juce::Rectangle<float>(x1, area.getY(), x2 - x1, static_cast<float>(area.getHeight())));
+            g.setColour(juce::Colour(0x33ffffff));
+            g.fillRect(left, static_cast<float>(waveformArea.getY()), right - left,
+                       static_cast<float>(waveformArea.getHeight()));
         }
     }
-
-    juce::Path waveform;
-    for (int i = 0; i < 512; ++i)
-    {
-        const float x = area.getX() + area.getWidth() * static_cast<float>(i) / 511.0f;
-        const float peak = processor.getWaveformPeak(i);
-        const float h = juce::jmax(1.0f, peak * area.getHeight() * 0.44f);
-        waveform.startNewSubPath(x, mid - h);
-        waveform.lineTo(x, mid + h);
-    }
-    g.setColour(juce::Colour(0xff73c7a0));
-    g.strokePath(waveform, juce::PathStrokeType(1.3f));
-
-    g.setColour(juce::Colour(0xffaab0b8));
-    g.setFont(11.0f);
-    g.drawText("-24 dB", area.getX(), area.getBottom() - 16, 50, 14, juce::Justification::left);
-    g.drawText("+12 dB", area.getRight() - 50, area.getBottom() - 16, 50, 14, juce::Justification::right);
-}
-
-void LevelerAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
-{
-    if (waveformArea.contains(e.getPosition()) && processor.hasCapture())
-        dragStartRegion = regionAt(static_cast<float>(e.x));
-}
-
-void LevelerAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
-{
-    if (!waveformArea.contains(e.getPosition()) || !processor.hasCapture()) return;
-    const int endRegion = regionAt(static_cast<float>(e.x));
-    const float normalized = 1.0f - (static_cast<float>(e.y - waveformArea.getY()) / waveformArea.getHeight());
-    const float gainDb = juce::jlimit(-24.0f, 12.0f, -24.0f + normalized * 36.0f);
-    processor.setRegionGainRange(dragStartRegion, endRegion, gainDb);
-    repaint();
-}
-
-int LevelerAudioProcessorEditor::regionAt(float x) const
-{
-    const float proportion = (x - waveformArea.getX()) / juce::jmax(1.0f, static_cast<float>(waveformArea.getWidth()));
-    return juce::jlimit(0, LevelerAudioProcessor::regionCount - 1,
-        static_cast<int>(proportion * LevelerAudioProcessor::regionCount));
 }
 
 void LevelerAudioProcessorEditor::timerCallback()
 {
+    juce::String text = "Ready - capture a full pass first.";
+
     if (processor.isCapturing())
-        statusLabel.setText("Recording pass… stop playback to finish capture.", juce::dontSendNotification);
+        text = "Recording pass... stop playback to finish capture.";
     else if (processor.hasCapture())
-        statusLabel.setText("Captured " + juce::String(processor.getCapturedSamples() / processor.getCaptureSampleRate(), 1)
-                            + " s  |  Drag vertically to set gain; horizontally to apply across a range.",
-                            juce::dontSendNotification);
-    else
-        statusLabel.setText("Ready — capture a full pass first.", juce::dontSendNotification);
-    repaint();
+        text = "Captured " + juce::String(processor.getCapturedSamples() / processor.getCaptureSampleRate(), 1)
+             + " s  |  Drag to select, move the fader. Mouse wheel = zoom.";
+
+    statusLabel.setText(text, juce::dontSendNotification);
+
+    if (processor.isCapturing())
+        repaint();
 }

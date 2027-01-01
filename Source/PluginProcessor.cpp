@@ -11,7 +11,10 @@ LevelerAudioProcessor::LevelerAudioProcessor()
 
 void LevelerAudioProcessor::prepareToPlay(double sampleRate, int)
 {
+    if (!juce::approximatelyEqual(currentSampleRate, sampleRate))
+        clearCapture(); // old audio does not match the new sample rate
     currentSampleRate = sampleRate;
+    smoothedGain.reset(sampleRate, 0.01);
     const int capacity = static_cast<int>(maxCaptureSeconds * sampleRate);
     captureBuffer.setSize(2, capacity, false, true, false);
     writePosition = 0;
@@ -74,8 +77,10 @@ void LevelerAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                         / juce::jmax(1, capturedSamples.load(std::memory_order_relaxed))));
                 const float gain = juce::Decibels::decibelsToGain(
                     regionGains[static_cast<size_t>(region)].load(std::memory_order_relaxed));
+                smoothedGain.setTargetValue(gain);
+                const float smooth = smoothedGain.getNextValue();
                 for (int ch = 0; ch < channels; ++ch)
-                    buffer.setSample(ch, i, captureBuffer.getSample(ch, sampleIndex) * gain);
+                    buffer.setSample(ch, i, captureBuffer.getSample(ch, sampleIndex) * smooth);
             }
             playbackPosition += count;
         }
@@ -106,17 +111,16 @@ void LevelerAudioProcessor::clearCapture()
     for (auto& g : regionGains) g.store(0.0f, std::memory_order_relaxed);
 }
 
-float LevelerAudioProcessor::getWaveformPeak(int bin) const
+float LevelerAudioProcessor::getPeak(int startSample, int endSample) const
 {
     const int total = capturedSamples.load(std::memory_order_acquire);
-    if (total <= 0 || bin < 0 || bin >= 512) return 0.0f;
-    const int start = static_cast<int>((static_cast<int64_t>(bin) * total) / 512);
-    const int end = juce::jmax(start + 1,
-        static_cast<int>((static_cast<int64_t>(bin + 1) * total) / 512));
+    startSample = juce::jlimit(0, total, startSample);
+    endSample = juce::jlimit(startSample, total, endSample);
+    if (endSample <= startSample) return 0.0f;
+
     float peak = 0.0f;
-    for (int i = start; i < juce::jmin(end, total); i += 8)
-        for (int ch = 0; ch < 2; ++ch)
-            peak = juce::jmax(peak, std::abs(captureBuffer.getSample(ch, i)));
+    for (int ch = 0; ch < 2; ++ch)
+        peak = juce::jmax(peak, captureBuffer.getMagnitude(ch, startSample, endSample - startSample));
     return peak;
 }
 
@@ -145,14 +149,14 @@ float LevelerAudioProcessor::getPlaybackProgress() const
 void LevelerAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     juce::MemoryOutputStream stream(destData, false);
-    stream.writeInt(1);
+    stream.writeInt(2);
     for (const auto& g : regionGains) stream.writeFloat(g.load());
 }
 
 void LevelerAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     juce::MemoryInputStream stream(data, static_cast<size_t>(sizeInBytes), false);
-    if (stream.readInt() != 1) return;
+    if (stream.readInt() != 2) return;
     for (auto& g : regionGains) g.store(stream.readFloat());
     // Captured audio is intentionally not embedded in the project state in this prototype.
 }
@@ -160,6 +164,11 @@ void LevelerAudioProcessor::setStateInformation(const void* data, int sizeInByte
 juce::AudioProcessorEditor* LevelerAudioProcessor::createEditor()
 {
     return new LevelerAudioProcessorEditor(*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new LevelerAudioProcessor();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
